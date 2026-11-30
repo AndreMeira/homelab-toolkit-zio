@@ -41,10 +41,10 @@ object PostgresDatabaseSpec extends ZIOSpecDefault:
       override def message: String = "boom"
 
     /** Insert a widget within the ambient transaction, returning the affected row count. */
-    def insert(id: String, name: String): ZIO[PostgresTransaction, PostgresTransaction.Error, Int] =
+    def insert(id: String, name: String): ZIO[PostgresTransaction, TransactionError, Int] =
       Transactional(sql"insert into widget (id, name) values ($id, $name)".update.run())
 
     /** Count widgets with `id` within the ambient transaction. */
-    def countById(id: String): ZIO[PostgresTransaction, PostgresTransaction.Error, Int] =
+    def countById(id: String): ZIO[PostgresTransaction, TransactionError, Int] =
       Transactional(sql"select count(*) from widget where id = $id".query[Int].run().headOption.getOrElse(0))
   }
