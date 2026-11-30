@@ -4,7 +4,7 @@ package com.augustnagro.magnum
 import com.augustnagro.magnum.MagnumInterop.{ combineAll, fragment }
 import com.augustnagro.magnum.MagnumInterop.syntax.*
 import homelab.postgres.PostgresTransaction.Transactional
-import homelab.postgres.{ PostgresDatabase, PostgresSpecLayers, PostgresTransaction }
+import homelab.postgres.{ PostgresDatabase, PostgresSpecLayers, PostgresTransaction, TransactionError }
 import zio.*
 import zio.test.*
 
@@ -130,7 +130,7 @@ object MagnumInteropSpec extends ZIOSpecDefault:
      * @param widgets the widgets
      * @return the number of rows inserted; aborts with the transaction's error
      */
-    def insert(widgets: NonEmptyChunk[Widget]): ZIO[PostgresTransaction, PostgresTransaction.Error, Int] =
+    def insert(widgets: NonEmptyChunk[Widget]): ZIO[PostgresTransaction, TransactionError, Int] =
       Transactional(sql"insert into widget (id, name) ${fragment.values(widgets)}".update.run())
 
     /**
@@ -140,7 +140,7 @@ object MagnumInteropSpec extends ZIOSpecDefault:
      * @param renames the new names
      * @return the number of rows updated; aborts with the transaction's error
      */
-    def rename(renames: NonEmptyChunk[Rename]): ZIO[PostgresTransaction, PostgresTransaction.Error, Int] =
+    def rename(renames: NonEmptyChunk[Rename]): ZIO[PostgresTransaction, TransactionError, Int] =
       Transactional(
         sql"""WITH input(id, name) AS (${fragment.values(renames)})
                UPDATE widget SET name = input.name FROM input WHERE widget.id = input.id""".update.run()
@@ -152,7 +152,7 @@ object MagnumInteropSpec extends ZIOSpecDefault:
      * @param ids the ids to look up
      * @return the names, ordered by id; aborts with the transaction's error
      */
-    def names(ids: List[String]): ZIO[PostgresTransaction, PostgresTransaction.Error, List[String]] =
+    def names(ids: List[String]): ZIO[PostgresTransaction, TransactionError, List[String]] =
       Transactional(sql"select name from widget where ${fragment.in(sql"id", ids)} order by id".query[String].run().toList)
 
     /**
@@ -161,6 +161,6 @@ object MagnumInteropSpec extends ZIOSpecDefault:
      * @param widgets the pairs to match
      * @return the number of matching rows; aborts with the transaction's error
      */
-    def countMatching(widgets: List[Widget]): ZIO[PostgresTransaction, PostgresTransaction.Error, Int] =
+    def countMatching(widgets: List[Widget]): ZIO[PostgresTransaction, TransactionError, Int] =
       Transactional(sql"select count(*) from widget where ${fragment.in(sql"(id, name)", widgets)}".query[Int].run().headOption.getOrElse(0))
   }
