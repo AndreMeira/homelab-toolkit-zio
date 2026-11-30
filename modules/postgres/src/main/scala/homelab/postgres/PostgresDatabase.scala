@@ -41,7 +41,7 @@ final class PostgresDatabase(dataSource: DataSource, monitor: Monitor) extends D
    */
   def transaction[R, E <: ApplicationError, A](
     effect: ZIO[R & PostgresTransaction, E, A]
-  ): ZIO[R, PostgresTransaction.Error | E, A] =
+  ): ZIO[R, TransactionError | E, A] =
     monitor.measure("PostgresDatabase.transaction", PostgresDatabase.Tag):
       ZIO.acquireReleaseExitWith(acquire)(release): tx =>
         effect.provideSomeEnvironment[R](_.add[PostgresTransaction](tx)) <* tx.commit
@@ -73,14 +73,14 @@ final class PostgresDatabase(dataSource: DataSource, monitor: Monitor) extends D
   /**
    * Check a connection out of the datasource, switch off auto-commit, and wrap it as a transaction.
    *
-   * @return the transaction; fails with [[PostgresTransaction.ConnectionError]] if a connection can't be acquired
+   * @return the transaction; fails with [[TransactionError.Unavailable]] if a connection can't be acquired
    */
-  private def acquire: IO[PostgresTransaction.Error, PostgresTransaction] = ZIO
+  private def acquire: IO[TransactionError, PostgresTransaction] = ZIO
     .attemptBlocking:
       val connection = dataSource.getConnection
       connection.setAutoCommit(false)
       PostgresTransaction(connection)
-    .mapError(PostgresTransaction.ConnectionError(_))
+    .mapError(TransactionError.Unavailable(_))
 
   /**
    * Finalise the transaction from its run outcome: on success the body has already committed, so just
