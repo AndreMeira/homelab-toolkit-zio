@@ -10,3 +10,6 @@ project/target/
 .DS_Store
 *.class
 *.log
+
+# The homelab conventions, checked out by the review workflow
+.homelab-conventions/
