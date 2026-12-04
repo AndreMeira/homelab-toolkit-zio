@@ -226,7 +226,7 @@ object MailboxSpec extends ZIOSpecDefault:
         forwarded <- Ref.make(List.empty[Message])
         queue     <- Queue.unbounded[Message]
         pipe       = Pipe.fromQueue(queue)
-        inbox     <- Incoming.make[AdapterError](location(counter), pipe, Some(recorder(forwarded)), sweepInterval)
+        inbox     <- Incoming.make[AdapterError](location(counter), pipe, recorder(forwarded), sweepInterval)
       yield Fixture(inbox, pipe, forwarded)
 
     /**

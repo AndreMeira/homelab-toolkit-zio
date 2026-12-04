@@ -44,7 +44,7 @@ object MailboxSpec extends ZIOSpecDefault:
           mailbox    <- Mailbox.make(
                           connection,
                           s"${Mailbox.defaultPrefix}.requests",
-                          Some(message => unclaimed.offer(message).unit),
+                          message => unclaimed.offer(message).unit,
                         )
           _          <- mailbox.incoming.run.forkScoped
           address    <- mailbox.location.get

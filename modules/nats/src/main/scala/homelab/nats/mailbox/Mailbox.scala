@@ -115,14 +115,14 @@ object Mailbox {
    *
    * @param connection the live connection
    * @param prefix     the subject root for this mailbox's addresses
-   * @param forward    where messages no expectation claims go — inbound requests, late replies
+   * @param forward    where messages no expectation claims go — inbound requests, late replies; dropped by default
    * @return both halves, scoped to the subscription; aborts with [[NatsError.Connect]] if the dispatcher
    *         cannot be created
    */
   def make(
     connection: Connection,
     prefix: String = defaultPrefix,
-    forward: Option[ProducerContract[NatsError, MailboxContract.Message]] = None,
+    forward: ProducerContract[NatsError, MailboxContract.Message] = Incoming.dropped,
   ): ZIO[Scope, NatsError, Endpoints] =
     val location = new Location(prefix)
     for

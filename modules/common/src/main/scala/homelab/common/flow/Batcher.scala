@@ -114,7 +114,7 @@ object Batcher:
     logic: Logic[E, BE, In, Out],
   ): ZIO[Scope, InvalidBatchSize, Batcher[Failure[E, BE], In, Out]] =
     for
-      _      <- guard(batchSize)
+      _      <- verifyBatchSize(batchSize)
       scope  <- ZIO.scope
       ref    <- Ref.make[Serial.State[Failure[E, BE], In, Out]](Serial.State.Idle())
       batcher = Serial[E, BE, In, Out](batchSize, scope, ref, logic)
@@ -137,12 +137,12 @@ object Batcher:
     logic: Logic[E, BE, In, Out],
   ): ZIO[Scope, InvalidBatchSize, Batcher[Failure[E, BE], In, Out]] =
     for
-      _     <- guard(batchSize)
+      _     <- verifyBatchSize(batchSize)
       scope <- ZIO.scope
       ref   <- Ref.make[DeduplicatedSerial.State[Key, Failure[E, BE], In, Out]](DeduplicatedSerial.State.Idle())
-      b      = DeduplicatedSerial[E, BE, Key, In, Out](batchSize, scope, ref, key, logic)
-      _     <- ZIO.addFinalizer(b.abandon)
-    yield b
+      batch  = DeduplicatedSerial[E, BE, Key, In, Out](batchSize, scope, ref, key, logic)
+      _     <- ZIO.addFinalizer(batch.abandon)
+    yield batch
 
   /**
    * A keyed loader: a batcher whose input *is* the key, [[deduplicated]] by that key. Concurrent requests
@@ -273,5 +273,5 @@ object Batcher:
    * @param batchSize the configured size
    * @return noop; aborts with [[InvalidBatchSize]] if `batchSize < 1`
    */
-  private def guard(batchSize: Int): IO[InvalidBatchSize, Unit] =
+  private def verifyBatchSize(batchSize: Int): IO[InvalidBatchSize, Unit] =
     ZIO.fail(InvalidBatchSize(batchSize)).when(batchSize < 1).unit

@@ -234,8 +234,8 @@ object Mailbox {
         deadline = now.plus(timeout)
         _       <- pending.update(_.updated(addr, Incoming.Pending(promise, deadline)))
         _       <- sweep(now)
-        rct     <- receipt(addr, promise, deadline)
-      } yield rct
+        issued  <- issueReceipt(addr, promise, deadline)
+      } yield issued
 
     /**
      * Resolve the expectation waiting at this message's address, or hand the message to [[forward]].
@@ -278,7 +278,8 @@ object Mailbox {
       pending.update(_.filterNot((_, waiting) => waiting.deadline.isBefore(now)))
 
     /**
-     * The receipt for a registered expectation.
+     * The receipt for a registered expectation: its wait runs on the first await, and every later await answers
+     * from that first outcome.
      *
      * @param addr the address this expectation waits at
      * @param promise completed by [[process]] with the message that resolves it
@@ -286,15 +287,38 @@ object Mailbox {
      * @tparam B the value expected back, with a [[Decoder]] in scope
      * @return a receipt whose await yields the decoded value, or nothing if the deadline passes first
      */
-    private def receipt[B: Decoder](
+    private def issueReceipt[B: Decoder](
       addr: Address,
       promise: Promise[E, Message],
       deadline: Instant,
-    ): UIO[Receipt[Error, B]] = Receipt.make(addr) {
-      // The budget is measured from here to the deadline set at `expect`, so waiting cannot outlive the
-      // entry the sweeper is entitled to reclaim. `ensuring` retires the entry however this ends —
-      // delivered, expired, failed, or interrupted out of a race — leaving the sweeper only the
-      // expectations nobody ever awaited.
+    ): UIO[Receipt[Error, B]] =
+      Ref.Synchronized.make(Option.empty[Option[B]]).map { outcome =>
+        new Receipt[Error, B] {
+          override def address: Address            = addr
+          override def await: IO[Error, Option[B]] = outcome.modifyZIO:
+            case Some(result) => ZIO.succeed(result -> Some(result))
+            case None         => awaitMessage(addr, promise, deadline).map(result => result -> Some(result))
+        }
+      }
+
+    /**
+     * Wait for the expectation's message until its deadline, and decode it.
+     *
+     * The wait cannot outlive the deadline fixed at `expect`, which is when the sweeper may reclaim the entry.
+     * The entry is retired however the wait ends: delivered, expired, failed, or interrupted.
+     *
+     * @param addr the address the expectation waits at
+     * @param promise completed by [[process]] with the message that resolves it
+     * @param deadline the instant the expectation dies
+     * @tparam B the value expected back, with a [[Decoder]] in scope
+     * @return the decoded value, or nothing if the deadline passed first; aborts with `E` if the transport failed,
+     *         or with a decoding error if the message could not be decoded
+     */
+    private def awaitMessage[B: Decoder](
+      addr: Address,
+      promise: Promise[E, Message],
+      deadline: Instant,
+    ): IO[Error, Option[B]] =
       for {
         now    <- Clock.instant
         timeout = Duration.fromInterval(now, deadline)
@@ -303,7 +327,6 @@ object Mailbox {
                     case None      => ZIO.succeed(None)
                     case Some(msg) => ZIO.fromEither(Decoder[B].decode(msg.payload)).map(Some(_))
       } yield result
-    }
 
   object Incoming:
 
@@ -316,8 +339,8 @@ object Mailbox {
      */
     case class Pending[E](promise: Promise[E, Message], deadline: Instant)
 
-    /** Where unclaimed messages go unless an inbox is given somewhere to send them. */
-    private val dropped: Producer[Nothing, Message] = Producer.noop.contramap(_ => ())
+    /** Drops every message it is given: where unclaimed messages go unless an inbox is given somewhere else. */
+    val dropped: Producer[Nothing, Message] = Producer.noop.contramap(_ => ())
 
     /** How long an inbox lets pass between sweeps of its table, unless told otherwise. */
     val defaultSweepInterval: Duration = 10.seconds
@@ -327,7 +350,7 @@ object Mailbox {
      *
      * @param location mints this inbox's own address and the droppoff addresses it expects replies at
      * @param consumer the intake this inbox drains
-     * @param forward where a message goes when no expectation claims it; dropped when absent
+     * @param forward where a message goes when no expectation claims it; [[dropped]] by default
      * @param sweepInterval the shortest interval between two sweeps of the expectation table
      * @tparam E the error the underlying transport aborts with
      * @return an inbox, not yet running; never fails
@@ -335,10 +358,10 @@ object Mailbox {
     def make[E <: ApplicationError](
       location: Location[E],
       consumer: Consumer[E, Message],
-      forward: Option[Producer[E, Message]] = None,
+      forward: Producer[E, Message] = dropped,
       sweepInterval: Duration = defaultSweepInterval,
     ): UIO[Incoming[E]] =
-      val (where, onward, every) = (location, forward.getOrElse(dropped), sweepInterval)
+      val (where, onward, every) = (location, forward, sweepInterval)
       for
         table <- Ref.make(Map.empty[Address, Pending[E]])
         now   <- Clock.instant
@@ -382,24 +405,4 @@ object Mailbox {
      */
     def await: IO[E, Option[B]]
 
-  object Receipt:
-
-    /**
-     * A receipt whose wait runs `effect` at most once.
-     *
-     * @param addr the address the expectation waits at
-     * @param effect the wait, run on the first await and remembered thereafter
-     * @tparam E the error awaiting aborts with
-     * @tparam B the value expected back
-     * @return the receipt; never fails
-     */
-    def make[E, B](addr: Address)(effect: IO[E, Option[B]]): UIO[Receipt[E, B]] =
-      Ref.Synchronized.make[(Boolean, Option[B])](false -> None).map { ref =>
-        new Receipt[E, B] {
-          override def address: Address        = addr
-          override def await: IO[E, Option[B]] = ref.modifyZIO:
-            case true -> result => ZIO.succeed(result -> (true, result))
-            case false -> _     => effect.map(result => result -> (true, result))
-        }
-      }
 }
