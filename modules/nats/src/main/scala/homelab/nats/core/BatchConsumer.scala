@@ -10,7 +10,7 @@ import zio.*
 
 /**
  * A Core NATS batched [[ConsumerContract.Batched]] over messages — ephemeral, fire-and-forget. Drains up to
- * `batchSize` buffered messages from a [[CorePoll]] and runs `logic` on them. No ack (Core delivers once), so
+ * `batchSize` buffered messages from a [[CoreSubscriber]] subscription and runs `logic` on them. No ack (Core delivers once), so
  * a handler failure surfaces to the caller. An interrupted handler's batch is lost the same way, which is
  * expected of this substrate.
  *
@@ -18,9 +18,10 @@ import zio.*
  * class has no codec and no decode-failure policy. See [[BatchConsumer.make]].
  *
  * @param batchSize the maximum messages drained per `consume`
- * @param poll      the message source (subscribes lazily on first `consume`)
+ * @param subscription the message source (subscribes lazily on first `consume`)
  */
-final class BatchConsumer(batchSize: Int, poll: CorePoll) extends ConsumerContract.Batched[NatsError, Message]:
+final class BatchConsumer private[core] (batchSize: Int, subscription: CoreSubscriber.Subscription)
+    extends ConsumerContract.Batched[NatsError, Message]:
 
   /**
    * Drain up to `batchSize` messages and run `logic` on them, skipping the run when nothing arrived. One call
@@ -31,7 +32,7 @@ final class BatchConsumer(batchSize: Int, poll: CorePoll) extends ConsumerContra
    * @return noop once the batch is processed; aborts with `E2` if `logic` fails
    */
   override def consume[E2 >: NatsError](logic: Chunk[Message] => IO[E2, Unit]): IO[E2, Unit] =
-    poll.many(batchSize).flatMap {
+    subscription.pollUpTo(batchSize).flatMap {
       case Chunk()  => ZIO.unit
       case messages => logic(messages)
     }
@@ -76,7 +77,7 @@ object BatchConsumer:
     subject: String,
     config: Config,
   ): ZIO[Scope, NatsError, ConsumerContract.Batched[NatsError, Message]] =
-    CorePoll.make(subscriber, subject).map(poll => new BatchConsumer(config.batchSize, poll))
+    subscriber.subscription(subject).map(new BatchConsumer(config.batchSize, _))
 
   /**
    * A batched consumer of decoded values: the message consumer with `A`'s decoder layered over it.

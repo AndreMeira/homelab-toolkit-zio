@@ -9,8 +9,8 @@ import zio.stream.ZStream
 
 /**
  * Owns one shared Core NATS `Dispatcher` and feeds per-consumer bridge queues from it, so N ephemeral
- * consumers share a single delivery thread (O(1), not O(consumers)). This is only the wiring — each
- * subscription pushes into its own queue and the standalone [[CorePoll]] drains it; sharing lives here, not
+ * consumers share a single delivery thread (O(1), not O(consumers)). Each subscription pushes into its own
+ * bridge queue, and a consumer drains it through the subscription's `poll` or `pollUpTo`; sharing lives here, not
  * in the consumer. (A `Dispatcher` is a Core NATS concept; the JetStream side has no equivalent — it manages
  * its own `MessageConsumer`.)
  *
@@ -90,8 +90,12 @@ object CoreSubscriber:
   private val noop: MessageHandler = _ => ()
 
   /**
-   * A subscription set up on first demand: the first read of its queue subscribes, and every read, concurrent ones
-   * included, gets the outcome of that one subscription.
+   * A subscription set up on first demand, and the bridge queue it fills.
+   *
+   * The first `poll` or `pollUpTo` subscribes, and every call, concurrent ones included, gets the outcome of that
+   * one subscription: a failure is reported to each. Core NATS pushes messages as they arrive, with no flow control,
+   * so the bridge queue holds up to `bufferSize` of them and drops the oldest when full. A wait ends with
+   * [[NatsError.Closed]] when the connection closes for good.
    */
   private[core] trait Subscription:
 
