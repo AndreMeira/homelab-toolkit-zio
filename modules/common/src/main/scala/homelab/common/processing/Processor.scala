@@ -55,6 +55,16 @@ trait Processor[+E <: ApplicationError, A] {
 object Processor {
 
   /**
+   * A [[Processor]] whose intake delivers batches: its `input` is a [[Consumer.Batched]] and `process` takes
+   * a whole `Chunk`. A name for the plain form, not a subtype; a batched parallel processor is
+   * `Processor.Parallel[E, Chunk[A]]`.
+   *
+   * @tparam E the error processing aborts with
+   * @tparam A the element type of each consumed batch
+   */
+  type Batched[E <: ApplicationError, A] = Processor[E, Chunk[A]]
+
+  /**
    * A [[Processor]] that handles values concurrently up to a configured `parallelism` limit.
    * Uses on-demand listener spawning to keep fiber count proportional to actual work.
    *
@@ -78,16 +88,6 @@ object Processor {
      */
     override def run: IO[E, Nothing] = Processor.parallel(input, parallelism)(process)
   }
-
-  /**
-   * A [[Processor]] whose intake delivers batches: its `input` is a [[Consumer.Batched]] and `process` takes
-   * a whole `Chunk`. A name for the plain form, not a subtype; a batched parallel processor is
-   * `Processor.Parallel[E, Chunk[A]]`.
-   *
-   * @tparam E the error processing aborts with
-   * @tparam A the element type of each consumed batch
-   */
-  type Batched[E <: ApplicationError, A] = Processor[E, Chunk[A]]
 
   /**
    * Consume one value at a time and run `handle` on it, looping until interrupted or the first failure.
@@ -169,7 +169,6 @@ object Processor {
     handle: A => IO[E, Unit]
   ): ZIO[Scope, Nothing, Unit] =
     for
-      scope   <- ZIO.scope
       started <- Promise.make[Nothing, Unit]
       _       <- sem
                    // The permit is taken BEFORE consuming, so a listener never claims a value it has no
@@ -182,7 +181,7 @@ object Processor {
                    // never comes.
                    .withPermit(input.once(value => started.succeed(()) *> handle(value)))
                    .catchAllCause(failure.failCause(_).unit)
-                   .forkIn(scope)
+                   .forkScoped
       _       <- started.await
     yield ()
 }
