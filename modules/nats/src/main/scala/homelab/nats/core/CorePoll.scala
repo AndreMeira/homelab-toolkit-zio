@@ -18,7 +18,8 @@ import zio.*
  * `stream.Consumer`).
  *
  * It subscribes on the first `one` or `many`, so a poll nobody drains receives nothing, and every caller gets the
- * outcome of that one subscription: a failure is reported to each, not only to the first.
+ * outcome of that one subscription: a failure is reported to each, not only to the first. A wait ends with a
+ * failure when the connection closes for good.
  *
  * @param subscription the subscription, set up on the first demand, and the bridge queue it fills
  */
@@ -27,9 +28,10 @@ final class CorePoll private[core] (subscription: CoreSubscriber.Subscription) {
   /**
    * Take the next delivered message, subscribing on first demand and then suspending until one arrives.
    *
-   * @return the next message; aborts with [[NatsError.Connect]] if the subscription can't be set up
+   * @return the next message; aborts with [[NatsError.Connect]] if the subscription can't be set up, and with
+   *         [[NatsError.Receive]] when the connection closes for good
    */
-  def one: IO[NatsError, Message] = subscription.queue.flatMap(_.take)
+  def one: IO[NatsError, Message] = subscription.poll
 
   /**
    * Take a batch: at least one message (suspending until one arrives) and up to `maxMessages`. Returns
@@ -37,10 +39,10 @@ final class CorePoll private[core] (subscription: CoreSubscriber.Subscription) {
    *
    * @param maxMessages the batch ceiling
    * @return the drained messages (1..`maxMessages`); aborts with [[NatsError.Connect]] if the subscription
-   *         can't be set up
+   *         can't be set up, and with [[NatsError.Receive]] when the connection closes for good
    */
   def many(maxMessages: Int): IO[NatsError, Chunk[Message]] =
-    subscription.queue.flatMap(_.takeBetween(1, maxMessages))
+    subscription.pollUpTo(maxMessages)
 }
 
 
@@ -48,7 +50,7 @@ object CorePoll {
 
   /**
    * Build a core poll over `subscriber`. Its subscription is set up on the first `one`/`many`, forked into the
-   * current scope, so it lives as long as the consumer rather than the caller. This step itself cannot fail.
+   * current scope, so it lives as long as the consumer's scope. This step itself cannot fail.
    *
    * @param subscriber the shared dispatcher-backed subscriber to subscribe through on first demand
    * @param subject    the subject to subscribe to (may be a wildcard, e.g. `orders.*`)

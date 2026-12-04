@@ -21,7 +21,7 @@ object NatsSpecLayers:
   private val image = "nats:2.10-alpine"
 
   /** The NATS client port exposed by the container. */
-  private val clientPort = 4222
+  private[nats] val clientPort = 4222
 
   /**
    * A live [[Connection]] to a throwaway JetStream-enabled NATS server.
@@ -62,7 +62,7 @@ object NatsSpecLayers:
    *
    * @return the started container as a scoped resource; fails with the `Throwable` raised if it can't start
    */
-  private def startContainer: ZIO[Scope, Throwable, GenericContainer[?]] =
+  private[nats] def startContainer: ZIO[Scope, Throwable, GenericContainer[?]] =
     ZIO.fromAutoCloseable:
       ZIO.attemptBlocking:
         pinDockerApiVersion()
