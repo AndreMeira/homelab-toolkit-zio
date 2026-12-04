@@ -2,7 +2,7 @@ package homelab.nats.core
 
 
 import homelab.nats.{ NatsConnection, NatsError }
-import io.nats.client.{ Connection, Dispatcher, Message, MessageHandler }
+import io.nats.client.{ Connection, ConnectionListener, Dispatcher, Message, MessageHandler }
 import zio.*
 import zio.stream.ZStream
 
@@ -14,9 +14,13 @@ import zio.stream.ZStream
  * in the consumer. (A `Dispatcher` is a Core NATS concept; the JetStream side has no equivalent — it manages
  * its own `MessageConsumer`.)
  *
+ * When the connection closes for good, after its reconnect attempts run out, a subscription's `poll` and `pollUpTo`
+ * fail with [[NatsError.Receive]], so a consumer waiting for a message is told instead of waiting for ever.
+ *
  * @param dispatcher the shared dispatcher subscriptions are registered on
+ * @param connection the connection the dispatcher belongs to, watched for closing for good
  */
-final class CoreSubscriber(dispatcher: Dispatcher):
+final class CoreSubscriber(dispatcher: Dispatcher, connection: Connection):
 
   /**
    * Subscribe `queue` to `subject` on the shared dispatcher, forking the delivery into `scope` (torn down
@@ -48,7 +52,11 @@ final class CoreSubscriber(dispatcher: Dispatcher):
       bridge <- Queue.sliding[Message](CoreSubscriber.bufferSize)
       init   <- subscribe(subject, bridge, scope).memoize
     yield new CoreSubscriber.Subscription:
-      override def queue: IO[NatsError, Queue[Message]] = init.as(bridge)
+      override def poll: IO[NatsError, Message] =
+        init *> bridge.take.raceFirst(CoreSubscriber.connectionClosed(connection))
+
+      override def pollUpTo(maxMessages: Int): IO[NatsError, Chunk[Message]] =
+        init *> bridge.takeBetween(1, maxMessages).raceFirst(CoreSubscriber.connectionClosed(connection))
 
   /**
    * The subject's messages as a stream: a `ZStream.asyncScoped` whose registration subscribes on the shared
@@ -78,6 +86,12 @@ object CoreSubscriber:
   /** How many delivered-but-undrained messages a subscription's bridge queue holds before dropping the oldest. */
   private val bufferSize = 256
 
+  /** Unused inmemory handler — every subscription supplies its own, but `createDispatcher` requires one. */
+  private val noop: MessageHandler = _ => ()
+
+  /** What a consumer is told when the connection has closed for good. */
+  private val closedForGood: NatsError = NatsError.Receive(IllegalStateException("the NATS connection is closed"))
+
   /**
    * A subscription set up on first demand: the first read of its queue subscribes, and every read, concurrent ones
    * included, gets the outcome of that one subscription.
@@ -85,15 +99,23 @@ object CoreSubscriber:
   private[core] trait Subscription:
 
     /**
-     * The bridge queue the subscription offers delivered messages into, once the subscription is set up.
+     * Take the next delivered message, waiting until one arrives. The first call subscribes, and later ones wait
+     * for it.
      *
-     * @return the queue; the first read subscribes and later ones wait for it; aborts with [[NatsError.Connect]] on
-     *         every read if subscribing failed
+     * @return the next message; aborts with [[NatsError.Connect]] on every call if subscribing failed, and with
+     *         [[NatsError.Receive]] when the connection closes for good
      */
-    def queue: IO[NatsError, Queue[Message]]
+    def poll: IO[NatsError, Message]
 
-  /** Unused inmemory handler — every subscription supplies its own, but `createDispatcher` requires one. */
-  private val noop: MessageHandler = _ => ()
+    /**
+     * Take at least one delivered message, waiting until one arrives, and up to `maxMessages` of those already
+     * delivered. The first call subscribes, and later ones wait for it.
+     *
+     * @param maxMessages the most messages to take
+     * @return the messages (1..`maxMessages`); aborts with [[NatsError.Connect]] on every call if subscribing failed,
+     *         and with [[NatsError.Receive]] when the connection closes for good
+     */
+    def pollUpTo(maxMessages: Int): IO[NatsError, Chunk[Message]]
 
   /**
    * Create a subscriber over `connection`, backed by a fresh shared dispatcher closed when the scope closes.
@@ -106,7 +128,30 @@ object CoreSubscriber:
       .acquireRelease(
         ZIO.attemptBlocking(connection.createDispatcher(noop)).mapError(NatsError.Connect(_))
       )(dispatcher => ZIO.attemptBlocking(connection.closeDispatcher(dispatcher)).ignore)
-      .map(dispatcher => new CoreSubscriber(dispatcher))
+      .map(dispatcher => new CoreSubscriber(dispatcher, connection))
+
+  /**
+   * Wait until `connection` closes for good.
+   *
+   * A listener is registered for the length of the wait: the `CLOSED` event ends it, and an interruption removes
+   * the listener. A connection already closed ends the wait at once.
+   *
+   * @param connection the connection to watch
+   * @return never succeeds; aborts with [[NatsError.Receive]] once the connection is closed for good
+   */
+  private def connectionClosed(connection: Connection): IO[NatsError, Nothing] =
+    ZIO.asyncInterrupt[Any, NatsError, Nothing] { resume =>
+      val listener: ConnectionListener =
+        (_: Connection, event: ConnectionListener.Events) =>
+          if event == ConnectionListener.Events.CLOSED
+          then resume(ZIO.fail(closedForGood))
+
+      connection.addConnectionListener(listener)
+      if connection.getStatus == Connection.Status.CLOSED then
+        connection.removeConnectionListener(listener)
+        Right(ZIO.fail(closedForGood))
+      else Left(ZIO.succeed(connection.removeConnectionListener(listener)))
+    }
 
   /**
    * Create a subscriber over a fresh scoped connection to `uri` — the convenience form for a standalone
