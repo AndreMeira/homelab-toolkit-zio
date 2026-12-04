@@ -50,7 +50,7 @@ object CorePoll {
 
   /**
    * Build a core poll over `subscriber`. Its subscription is set up on the first `one`/`many`, forked into the
-   * current scope, so it lives as long as the consumer rather than the caller. This step itself cannot fail.
+   * current scope, so it lives as long as the consumer's scope. This step itself cannot fail.
    *
    * @param subscriber the shared dispatcher-backed subscriber to subscribe through on first demand
    * @param subject    the subject to subscribe to (may be a wildcard, e.g. `orders.*`)

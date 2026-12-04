@@ -10,8 +10,7 @@ import java.time.Duration as JavaDuration
 
 
 /**
- * What a core poll does when its connection closes for good: a consumer waiting for a message is told, rather
- * than waiting for ever on a subscription nothing feeds any more.
+ * What a core poll does when its connection closes for good: a consumer waiting for a message is told.
  *
  * Each test runs its own NATS server, since stopping it is the point, and connects with a reconnect budget of a
  * few hundred milliseconds so the client gives up quickly.

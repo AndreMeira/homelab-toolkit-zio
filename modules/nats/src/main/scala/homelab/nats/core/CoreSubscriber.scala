@@ -15,7 +15,7 @@ import zio.stream.ZStream
  * its own `MessageConsumer`.)
  *
  * When the connection closes for good, after its reconnect attempts run out, a subscription's `poll` and `pollUpTo`
- * fail with [[NatsError.Receive]], so a consumer waiting for a message is told instead of waiting for ever.
+ * fail with [[NatsError.Receive]], so a consumer waiting for a message is told when the connection closes.
  *
  * @param dispatcher the shared dispatcher subscriptions are registered on
  * @param connection the connection the dispatcher belongs to, watched for closing for good
@@ -41,7 +41,7 @@ final class CoreSubscriber(dispatcher: Dispatcher, connection: Connection):
 
   /**
    * A subscription to `subject` with a bridge queue of its own, set up on the first read of its queue and forked
-   * into the current scope, so its delivery lives as long as that scope rather than the first reader.
+   * into the current scope, so its delivery lives as long as that scope.
    *
    * @param subject the subject to subscribe to (may be a wildcard, e.g. `orders.*`)
    * @return the subscription, not yet set up; never fails
