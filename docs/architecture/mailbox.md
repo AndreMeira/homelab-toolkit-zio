@@ -2,7 +2,7 @@
 title: Mailbox — a serialisable promise
 type: architecture
 status: current
-updated: 2026-09-29
+updated: 2026-12-04
 tags: [mailbox, messaging, request-reply, processing, address, codec, zio]
 ---
 
@@ -95,7 +95,7 @@ resolves what arrives, sweeps what expired, and leaves an adapter to supply only
   concurrent callers exactly one scans and the rest pay a compare-and-set. Cost is bounded per unit *time*,
   not per call, and it is deterministic under `TestClock`.
 - **Unclaimed messages go to `forward`** — a reply whose holder has gone, a second reply to a resolved
-  address, or something that was never a reply at all. Dropped by default (`Producer.noop`), so a process
+  address, or something that was never a reply at all. Dropped by default (`Incoming.dropped`), so a process
   that only expects wires nothing. `forwardTo(producer)` derives an inbox that forwards instead; it shares
   the table and the intake, so it is a *replacement* — run the copy, not both.
 
