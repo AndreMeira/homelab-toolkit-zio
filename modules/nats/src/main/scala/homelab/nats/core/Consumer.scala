@@ -10,16 +10,16 @@ import zio.*
 
 /**
  * A Core NATS [[ConsumerContract]] over messages — ephemeral, fire-and-forget. A plain drain over a
- * [[CorePoll]]: take the next message, run `logic`. There is '''no ack''' (Core delivers once and forgets),
+ * [[CoreSubscriber]] subscription: take the next message, run `logic`. There is '''no ack''' (Core delivers once and forgets),
  * so a handler failure surfaces to the caller — the message is already gone, nothing to retry. An
  * interrupted handler's message is lost the same way, which is expected of this substrate.
  *
  * It consumes `Message`, not a decoded value: decoding is layered on top by the `make[A]` factory, so this
  * class has no codec and no decode-failure policy. See [[Consumer.make]] for what an undecodable payload does.
  *
- * @param poll the message source (subscribes lazily on first `consume`)
+ * @param subscription the message source (subscribes lazily on first `consume`)
  */
-final class Consumer(poll: CorePoll) extends ConsumerContract[NatsError, Message]:
+final class Consumer private[core] (subscription: CoreSubscriber.Subscription) extends ConsumerContract[NatsError, Message]:
 
   /**
    * Take the next message and run `logic` on it. One call processes one message; a run loop calls it
@@ -30,7 +30,7 @@ final class Consumer(poll: CorePoll) extends ConsumerContract[NatsError, Message
    * @return noop once the message is processed; aborts with `E2` if `logic` fails
    */
   override def consume[E2 >: NatsError](logic: Message => IO[E2, Unit]): IO[E2, Unit] =
-    poll.one.flatMap(logic)
+    subscription.poll.flatMap(logic)
 
 
 object Consumer:
@@ -61,7 +61,7 @@ object Consumer:
     subscriber: CoreSubscriber,
     subject: String,
   ): ZIO[Scope, NatsError, ConsumerContract[NatsError, Message]] =
-    CorePoll.make(subscriber, subject).map(poll => new Consumer(poll))
+    subscriber.subscription(subject).map(new Consumer(_))
 
   /**
    * A consumer of decoded values: the message consumer with `A`'s decoder layered over it.

@@ -102,13 +102,17 @@ object NatsSpec extends ZIOSpecDefault:
             producer    = CoreProducer.make[String](connection)(using Codec.Encoder.utf8(payload => s"core.skipbatch.$payload"))
             received   <- Ref.make(Set.empty[Int])
             done       <- Promise.make[Nothing, Unit]
-            // a batch holding the poison fails whole; republishing means 1 and 2 eventually land in clean ones
+            // a batch holding the poison fails whole, and a caller that ignores it gets the rest. The three are sent
+            // 25 ms apart so each arrives on its own: sent back to back, they would land in one batch whenever the
+            // consumer is a little slower than the producer, and that batch would always hold the poison.
             _          <- consumer
                             .consume(batch => received.updateAndGet(_ ++ batch).flatMap(seen => ZIO.when(seen == Set(1, 2))(done.succeed(())).unit))
                             .either
                             .forever
                             .forkScoped
-            _          <- (producer.emit("1") *> producer.emit("oops") *> producer.emit("2")).repeat(Schedule.spaced(100.millis)).forkScoped
+            _          <- (producer.emit("1") *> ZIO.sleep(25.millis) *> producer.emit("oops") *> ZIO.sleep(25.millis) *> producer.emit("2"))
+                            .repeat(Schedule.spaced(100.millis))
+                            .forkScoped
             _          <- done.await
             out        <- received.get
           yield assertTrue(out == Set(1, 2))

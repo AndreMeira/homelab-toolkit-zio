@@ -253,7 +253,7 @@ closes the connection for good. A Core consumer waiting for a message then **fai
 `CLOSED` event. `Closed` is not a `TransientError`, so `retryTransient` does not retry it: nothing on that connection
 can succeed again, and the way out is for the process to stop and start over with a new connection (a pod restart,
 under Kubernetes). On the same connection, a publish fails with `NatsError.Publish` and a new subscription with
-`NatsError.Connect`. Messages still buffered when it closes may go unread. Covered in `CorePollSpec`. The JetStream
+`NatsError.Connect`. Messages still buffered when it closes may go unread. Covered in `SubscriptionSpec`. The JetStream
 consumers pull explicitly and are not part of this.
 
 ## Deliberately absent
