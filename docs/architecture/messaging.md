@@ -248,11 +248,13 @@ it needs neither the thread nor rebuilding.
 
 The NATS client reconnects on its own and re-sends every subscription once it is back, so a short outage resumes
 by itself. It gives up after its reconnect budget (jnats's default: 60 attempts 2 s apart, about two minutes) and
-closes the connection for good. A Core consumer waiting for a message then **fails with `NatsError.Receive`** instead
-of waiting for ever: each `poll` or `pollUpTo` of a `CoreSubscriber` subscription races its take against a listener
-for the connection's `CLOSED` event. On the same connection, a publish fails with `NatsError.Publish` and a new
-subscription with `NatsError.Connect`. Messages still buffered when it closes may go unread. Covered in
-`CorePollSpec`. The JetStream consumers pull explicitly and are not part of this.
+closes the connection for good. A Core consumer waiting for a message then **fails with `NatsError.Closed`**: each
+`poll` or `pollUpTo` of a `CoreSubscriber` subscription races its take against a listener for the connection's
+`CLOSED` event. `Closed` is not a `TransientError`, so `retryTransient` does not retry it: nothing on that connection
+can succeed again, and the way out is for the process to stop and start over with a new connection (a pod restart,
+under Kubernetes). On the same connection, a publish fails with `NatsError.Publish` and a new subscription with
+`NatsError.Connect`. Messages still buffered when it closes may go unread. Covered in `CorePollSpec`. The JetStream
+consumers pull explicitly and are not part of this.
 
 ## Deliberately absent
 

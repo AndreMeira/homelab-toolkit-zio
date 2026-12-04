@@ -19,7 +19,7 @@ object CorePollSpec extends ZIOSpecDefault:
   import Support.*
 
   def spec = suite("CorePoll (integration)")(
-    test("a poll waiting for a message fails with Receive once its connection closes for good") {
+    test("a poll waiting for a message fails with Closed once its connection closes for good") {
       ZIO.scoped:
         for
           nats       <- NatsSpecLayers.startContainer
@@ -33,7 +33,7 @@ object CorePollSpec extends ZIOSpecDefault:
           waiting    <- poll.one.fork
           _          <- ZIO.attemptBlocking(nats.stop())
           outcome    <- waiting.join.either.timeout(30.seconds)
-        yield assertTrue(received.isDefined, outcome.exists(_.left.exists(isReceive)))
+        yield assertTrue(received.isDefined, outcome.exists(_.left.exists(isClosed)))
     }
   ) @@ TestAspect.withLiveClock @@ TestAspect.timeout(2.minutes)
 
@@ -57,9 +57,9 @@ object CorePollSpec extends ZIOSpecDefault:
      * Whether an error is the one a consumer gets when its connection closes for good.
      *
      * @param error the error to check
-     * @return true for a [[NatsError.Receive]]
+     * @return true for [[NatsError.Closed]]
      */
-    def isReceive(error: NatsError): Boolean =
+    def isClosed(error: NatsError): Boolean =
       error match
-        case NatsError.Receive(_) => true
-        case _                    => false
+        case NatsError.Closed => true
+        case _                => false

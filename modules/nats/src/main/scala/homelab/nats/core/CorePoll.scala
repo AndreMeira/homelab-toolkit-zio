@@ -29,7 +29,7 @@ final class CorePoll private[core] (subscription: CoreSubscriber.Subscription) {
    * Take the next delivered message, subscribing on first demand and then suspending until one arrives.
    *
    * @return the next message; aborts with [[NatsError.Connect]] if the subscription can't be set up, and with
-   *         [[NatsError.Receive]] when the connection closes for good
+   *         [[NatsError.Closed]] when the connection closes for good
    */
   def one: IO[NatsError, Message] = subscription.poll
 
@@ -39,7 +39,7 @@ final class CorePoll private[core] (subscription: CoreSubscriber.Subscription) {
    *
    * @param maxMessages the batch ceiling
    * @return the drained messages (1..`maxMessages`); aborts with [[NatsError.Connect]] if the subscription
-   *         can't be set up, and with [[NatsError.Receive]] when the connection closes for good
+   *         can't be set up, and with [[NatsError.Closed]] when the connection closes for good
    */
   def many(maxMessages: Int): IO[NatsError, Chunk[Message]] =
     subscription.pollUpTo(maxMessages)

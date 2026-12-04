@@ -15,7 +15,7 @@ import zio.stream.ZStream
  * its own `MessageConsumer`.)
  *
  * When the connection closes for good, after its reconnect attempts run out, a subscription's `poll` and `pollUpTo`
- * fail with [[NatsError.Receive]], so a consumer waiting for a message is told when the connection closes.
+ * fail with [[NatsError.Closed]], so a consumer waiting for a message is told when the connection closes.
  *
  * @param dispatcher the shared dispatcher subscriptions are registered on
  * @param connection the connection the dispatcher belongs to, watched for closing for good
@@ -89,9 +89,6 @@ object CoreSubscriber:
   /** Unused inmemory handler — every subscription supplies its own, but `createDispatcher` requires one. */
   private val noop: MessageHandler = _ => ()
 
-  /** What a consumer is told when the connection has closed for good. */
-  private val closedForGood: NatsError = NatsError.Receive(IllegalStateException("the NATS connection is closed"))
-
   /**
    * A subscription set up on first demand: the first read of its queue subscribes, and every read, concurrent ones
    * included, gets the outcome of that one subscription.
@@ -103,7 +100,7 @@ object CoreSubscriber:
      * for it.
      *
      * @return the next message; aborts with [[NatsError.Connect]] on every call if subscribing failed, and with
-     *         [[NatsError.Receive]] when the connection closes for good
+     *         [[NatsError.Closed]] when the connection closes for good
      */
     def poll: IO[NatsError, Message]
 
@@ -113,7 +110,7 @@ object CoreSubscriber:
      *
      * @param maxMessages the most messages to take
      * @return the messages (1..`maxMessages`); aborts with [[NatsError.Connect]] on every call if subscribing failed,
-     *         and with [[NatsError.Receive]] when the connection closes for good
+     *         and with [[NatsError.Closed]] when the connection closes for good
      */
     def pollUpTo(maxMessages: Int): IO[NatsError, Chunk[Message]]
 
@@ -137,19 +134,19 @@ object CoreSubscriber:
    * the listener. A connection already closed ends the wait at once.
    *
    * @param connection the connection to watch
-   * @return never succeeds; aborts with [[NatsError.Receive]] once the connection is closed for good
+   * @return never succeeds; aborts with [[NatsError.Closed]] once the connection is closed for good
    */
   private def connectionClosed(connection: Connection): IO[NatsError, Nothing] =
     ZIO.asyncInterrupt[Any, NatsError, Nothing] { resume =>
       val listener: ConnectionListener =
         (_: Connection, event: ConnectionListener.Events) =>
           if event == ConnectionListener.Events.CLOSED
-          then resume(ZIO.fail(closedForGood))
+          then resume(ZIO.fail(NatsError.Closed))
 
       connection.addConnectionListener(listener)
       if connection.getStatus == Connection.Status.CLOSED then
         connection.removeConnectionListener(listener)
-        Right(ZIO.fail(closedForGood))
+        Right(ZIO.fail(NatsError.Closed))
       else Left(ZIO.succeed(connection.removeConnectionListener(listener)))
     }
 
