@@ -36,7 +36,7 @@ import zio.*
 trait Stateful[E >: AdapterError <: ApplicationError, K, S, I, O] extends Worker[E, I, O] {
 
   /**
-   * Where entity state lives — one row per key, absent meaning "not yet seeded, or finished". 
+   * Where entity state lives — one row per key, absent meaning "not yet seeded, or finished".
    */
   def store: KeyValueStore[K, S]
 
