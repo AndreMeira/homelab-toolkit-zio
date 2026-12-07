@@ -24,7 +24,7 @@ val zioOtelVersion        = "3.1.21"
 val otelVersion           = "1.68.0"
 val fabric8Version        = "8.0.0"
 val testcontainersVersion = "1.20.6"
-val sttpVersion           = "4.1.4"
+val sttpVersion           = "4.1.5"
 
 ThisBuild / scalaVersion := scala3Version
 ThisBuild / organization := "com.andremeira.homelab"
