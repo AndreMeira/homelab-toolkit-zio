@@ -2,7 +2,7 @@
 title: "Shutdown — draining consumers and processors without losing work"
 type: architecture
 status: current
-updated: 2026-11-11
+updated: 2026-12-26
 tags: [shutdown, drain, interruption, consumer, processor, jetstream, scope, flow, messaging]
 ---
 
@@ -39,6 +39,35 @@ override def run =
 last-added-first, so it then runs before anything is interrupted, and waits. The processors fork into a
 scope of their own (`Processor.run` takes no `Scope`), so they install nothing in the application's scope
 after startup that could run ahead of it.
+
+## What happens at SIGTERM
+
+`await` is an ordinary wait on a promise. What keeps the scope from interrupting the work while it waits is
+how ZIO closes a scope:
+
+1. **The ZIO runtime receives the SIGTERM** and interrupts the application's main fiber, the one running
+   `run`.
+2. **That interruption closes the main fiber's scope.** An interruption never skips finalizers: it ends what
+   the fiber was doing, then runs its finalizers, and waits for them.
+3. **The scope runs its finalizers one after another, last-added-first, uninterruptibly.** `await`, added
+   last, runs first. Its wait on the promise cannot be cut short, by a second interruption or anything else.
+4. **Only once `await` returns do the next finalizers run**: the ones that interrupt the forked fibers (the
+   processors and their listeners) and release the resources (connections, pools).
+
+So `await` does not stop the scope from closing: it is the first step of the closing, and every later step
+waits for it.
+
+**The SIGTERM never reaches a section directly.** A section runs in a fiber forked into the scope, and the
+interruption only reaches that fiber through a finalizer that runs after `await`, so after every running
+section has finished. A section run on the main fiber itself would be interrupted at step 1, before `await`
+runs, and `graceful` could not protect it. This is also why a section does not need to be uninterruptible:
+nothing interrupts it while it runs. It stays as interruptible as its caller made it, so a `timeout` or a
+cancelled request still stops it.
+
+**What bounds the wait** is outside ZIO. The runtime's shutdown hook waits for the application for
+`gracefulShutdownTimeout`, `Duration.Infinity` by default, then lets the JVM exit. Kubernetes sends SIGKILL
+after `terminationGracePeriodSeconds`, 30 s by default, which is the bound in practice. A section that never
+finishes holds the shutdown until then.
 
 ## Which drain
 
@@ -86,7 +115,7 @@ With `await` added as the last finalizer:
 |---|---|
 | A refused value is lost where the intake cannot hand it back (Core NATS, the in-memory queues) | Expected: those lose an interrupted message anyway, and in-memory contents are lost at exit. Use an acknowledging intake for work that must survive a restart |
 | `await` can take up to one JetStream `expiry` (30 s by default) | Set `expiry` within the pod's shutdown grace period. The default is unchanged: the deployment knows its grace period, the library does not |
-| `await` has no timeout of its own | The orchestrator's grace period is the bound. Long JetStream handlers keep their message alive with `heartbeat` |
+| `await` has no timeout of its own, and runs uninterruptibly as a finalizer | The orchestrator's grace period is the bound (see [What happens at SIGTERM](#what-happens-at-sigterm)). Long JetStream handlers keep their message alive with `heartbeat` |
 | `logic` must not call `graceful`: it already runs inside a section, and a nested one parks once shutdown has begun, so `await` never returns | Documented on both drains. A re-entrant `graceful` would remove the trap; not done |
 | `graceful` protects the section and nothing after it: once the last section returns, the scope may interrupt its fiber before the next line | Put what must happen inside the section. The adapters settle in an uninterruptible step, so an ack lands |
 | `consume` may return without running `logic` (an empty fetch, a refusal) | Loops that mean one value per step call `Consumer.once`; the processors do |
